@@ -166,3 +166,29 @@ for axis_plot, (values, title) in zip(ax, panels):
 fig.suptitle(f"Relative L2 error: {rel_l2.item():.3e}", fontsize=14)
 plt.tight_layout()
 plt.show()
+
+# ----------------Query loop--------------------------------------------
+# runs another CLI after the plot window is closed to query values from the graph
+print("\n --- Network Query (type q to quit) ---")
+while True:
+    loop = input("\n would you like to query the network? (y/n): ").strip().lower()
+    if loop != "y":
+        break
+
+    x_query = input("\n enter x coordinate (0-1): ").strip()
+    if x_query.lower() == "q":
+        break
+    y_query = input("\n enter y coordinate (0-1): ").strip()
+    if y_query.lower() == "q":
+        break
+    x_query, y_query = float(x_query), float(y_query)
+
+    point = torch.tensor([[x_query, y_query]])
+    with torch.no_grad():
+        u_pred = net(point).item()
+        u_true = exact(point).item()
+
+    print(f"    At ({x_query}, {y_query}):")
+    print(f"        Network prediction: {u_pred:.6f}")
+    print(f"        Exact solution: {u_true:.6f}")
+    print(f"        Absolute error: {abs(u_pred - u_true):.6f}")
