@@ -3,6 +3,52 @@ import torch.nn as nn
 import matplotlib.pyplot as plt
 
 torch.manual_seed(0)
+pi = torch.pi
+
+#---------------Equations----------------------------------
+# Helper unctions to pull the x and y coordinates from the input tensor
+x = lambda xy: xy[:, 0:1]
+y = lambda xy: xy[:, 1:2]
+
+# Each problem is defined by a manufactured exact solution u(x, y) and
+# the source term f = laplacian(u) that produces it
+PROBLEMS = {
+    "1": {
+        "name": "u = sin(pi x) sin(pi y)",
+        "exact":  lambda xy: torch.sin(pi * x(xy)) * torch.sin(pi * y(xy)),
+        "source": lambda xy: -2 * pi**2 * torch.sin(pi * x(xy)) * torch.sin(pi * y(xy)),
+    },
+    "2": {
+        "name": "u = sin(2 pi x) sin(3 pi y)",
+        "exact":  lambda xy: torch.sin(2 * pi * x(xy)) * torch.sin(3 * pi * y(xy)),
+        "source": lambda xy: -13 * pi**2 * torch.sin(2 * pi * x(xy)) * torch.sin(3 * pi * y(xy)),
+    },
+    "3": {
+        "name": "u = exp(x) sin(pi y)  (non-zero boundary)",
+        "exact":  lambda xy: torch.exp(x(xy)) * torch.sin(pi * y(xy)),
+        "source": lambda xy: (1 - pi**2) * torch.exp(x(xy)) * torch.sin(pi * y(xy)),
+    },
+}
+
+
+# --- Menu ------------------------------------------------------------------
+# lets the user pick the problem and training set when the script runs
+print("=== 2D Poisson Neural Network ===\n")
+for key, p in PROBLEMS.items():
+    print(f"  {key}) {p['name']}")
+
+# Choose a proper option otherwise you will break the code
+choice = input("\nChoose an equation (1-3): ").strip()
+# pull out the chosen problems exact solution and source term
+exact = PROBLEMS[choice]["exact"]
+source = PROBLEMS[choice]["source"]
+
+# aditional inputs for some hyperparameters
+epochs = int(input("Number of epochs: "))                                   # training iterations
+n_collocation = int(input("Number of interior (collocation) points: "))     # random points inside the square per iteration
+n_boundary = int(input("Number of boundary points per edge: "))             # random points on each of the 4 edges per iteration
+
+
 
 #---------------Network------------------------------------
 # This is the the network, with 2 inputs, 2 hidden layers with 32 nuerons each, and 1 output
@@ -12,17 +58,10 @@ net = nn.Sequential(
     nn.Linear(32, 32), nn.Tanh(), 
     nn.Linear(32, 1),
 )
- 
+
+# Adam optimizer with learning rate of 1e-3
 optimizer = torch.optim.Adam(net.parameters(), lr=1e-3)
-pi = torch.pi
 lam = 10.0  # weight on the boundary loss
-
-
-#hyperparameters
-epochs = 5000
-n_collocation = 1000
-n_boundary = 250
-
  
 # --- Training --------------------------------------------------------------
 for epoch in range(epochs+1):
@@ -33,102 +72,87 @@ for epoch in range(epochs+1):
     #First derivatives; du/dx and du/dy
     grads = torch.autograd.grad(
         u, xy,
-        grad_outputs=torch.ones_like(u),
+        torch.ones_like(u),
         create_graph=True
     )[0]
 
+    # column 0 holds the derivative with respect to x, column 1 with respect to y
     du_dx = grads[:, 0:1]
     du_dy = grads[:, 1:2]
 
-    # Second derivatives: d2u/dx2 and d2u/dy2
-    grads_x = torch.autograd.grad(
-        du_dx, xy,
-        grad_outputs=torch.ones_like(du_dx),
-        create_graph=True
-    )[0]
+    # second derivatives: d2u/dx2 and d2u/dy2
+    d2u_dx2 = torch.autograd.grad(
+        du_dx, xy, torch.ones_like(du_dx), 
+        create_graph=True)[0][:, 0:1]
+    d2u_dy2 = torch.autograd.grad(
+        du_dy, xy, torch.ones_like(du_dy), 
+        create_graph=True)[0][:, 1:2]
 
-    grads_y = torch.autograd.grad(
-        du_dy, xy,
-        grad_outputs=torch.ones_like(du_dy),
-        create_graph=True
-    )[0]
-
-    d2u_dx2 = grads_x[:, 0:1]
-    d2u_dy2 = grads_y[:, 1:2]
-
-    # Laplacian
-    laplacian = d2u_dx2 + d2u_dy2
-
-    # Poisson equation residual
-    residual = (
-        laplacian
-        + 2 * pi**2
-        * torch.sin(pi * xy[:, 0:1])
-        * torch.sin(pi * xy[:, 1:2])
-    )
-
-    loss_pde = (residual ** 2).mean() ##loss pde calculated here now, after residual is calculated
+    # PDE residual: Laplacian(u) - f
+    residual = d2u_dx2 + d2u_dy2 - source(xy.detach())
+    # how badly the PDE is viloated
+    loss_pde = (residual ** 2).mean()
  
-
-    #--------Boundary Conditions------
-    
-    # Random points along all four edges
+    # random points along all four edges
     t = torch.rand(n_boundary, 1)
-
-    zeros = torch.zeros_like(t)
-    ones = torch.ones_like(t)
-
+    zeros, ones = torch.zeros_like(t), torch.ones_like(t)
     xb = torch.cat([
         torch.cat([zeros, t], dim=1),  # x = 0
         torch.cat([ones, t], dim=1),   # x = 1
         torch.cat([t, zeros], dim=1),  # y = 0
         torch.cat([t, ones], dim=1),   # y = 1
     ], dim=0)
+ 
+    # Boundary values come from the exact solution
+    loss_bc = ((net(xb) - exact(xb)) ** 2).mean()
 
-    loss_bc = (net(xb) ** 2).mean() ##boundary loss calculated
-
-    #Total Loss calculated here
+    # boundary values come from the exact solution
+    # penalizes the network for differeing from the required boundary values
     loss = loss_pde + lam * loss_bc
 
-    #update network parameters
     optimizer.zero_grad()
     loss.backward()
     optimizer.step()
 
-    # Prints the loss every 500 epochs
+    # prints progress every 500 epochs
     if epoch % 500 == 0:
         print(f"epoch {epoch:5d} | loss {loss.item():.3e} | "
               f"pde {loss_pde.item():.3e} | bc {loss_bc.item():.3e}")
  
 # --- Evaluation ------------------------------------------------------------
+# build a regular 200 x 200 grid of test points covering the unit square
 n_test = 200 #num of tests
 axis = torch.linspace(0, 1, n_test)
 X, Y = torch.meshgrid(axis, axis, indexing="ij")
 xy_test = torch.stack([X.reshape(-1), Y.reshape(-1)], dim=1)
 
 with torch.no_grad():
+    # reshape back into a 2D grid so it cna be plotted on a contour map
     u_pred = net(xy_test).reshape(n_test, n_test)
-u_exact = torch.sin(pi * X) * torch.sin(pi * Y)
- 
-rel_l2 = (torch.linalg.vector_norm(u_pred - u_exact)/torch.linalg.vector_norm(u_exact))
+    u_true = exact(xy_test).reshape(n_test, n_test)
+
+# relative L2 error: size of the error divided by size of the true solution
+# lower is better
+rel_l2 = torch.linalg.vector_norm(u_pred - u_true) / torch.linalg.vector_norm(u_true)
 print(f"\nRelative L2 error: {rel_l2.item():.3e}")
 
 #------Visualizations------------------------
- 
+# three side by sude panels
 fig, ax = plt.subplots(1, 3, figsize=(15, 4))
 
-plots = [
-    (u_exact, "Exact solution"),
-    (u_pred, "PINN prediction"),
-    ((u_pred - u_exact).abs(), "Absolute error")
+# (data, title) pairs for each panel
+panels = [(u_true, "Exact solution"),
+          (u_pred, "PINN prediction"),
+          ((u_pred - u_true).abs(), "Absolute error")]
     
-]
 
-for axis_plot, (values, title) in zip(ax, plots):
+
+for axis_plot, (values, title) in zip(ax, panels):
+    # filled contour plot of the calues over the (x, y) grid using 30 color levels
     contour = axis_plot.contourf(
         X.numpy(),
         Y.numpy(),
-        values.detach().numpy(),
+        values.detach().numpy(),    # convert the tensor to a NumPy for matplotlib
         levels=30
         
     )
@@ -136,7 +160,9 @@ for axis_plot, (values, title) in zip(ax, plots):
     axis_plot.set_title(title)
     axis_plot.set_xlabel("x")
     axis_plot.set_ylabel("y")
+    # Colorbar for each panel
     fig.colorbar(contour, ax=axis_plot)
-
+# overall title showing the accuracy score
+fig.suptitle(f"Relative L2 error: {rel_l2.item():.3e}", fontsize=14)
 plt.tight_layout()
 plt.show()
