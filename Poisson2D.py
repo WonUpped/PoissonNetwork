@@ -44,11 +44,31 @@ exact = PROBLEMS[choice]["exact"]
 source = PROBLEMS[choice]["source"]
 
 # aditional inputs for some hyperparameters
-epochs = int(input("Number of epochs: "))                                   # training iterations
-n_collocation = int(input("Number of interior (collocation) points: "))     # random points inside the square per iteration
-n_boundary = int(input("Number of boundary points per edge: "))             # random points on each of the 4 edges per iteration
+epochs = input("Number of epochs: ")                                    # training iterations
+n_collocation = input("Number of interior (collocation) points: ")      # random points inside the square per iteration
+n_boundary = input("Number of boundary points per edge: ")              # random points on each of the 4 edges per iteration
+lam = input("Weight on the boundary loss: ")                            # weight on the boundary loss
 
+# default hyperparameters if the user does not enter any values
+if epochs == "":
+    epochs = int(5000)
+else:
+    epochs = int(epochs)
 
+if n_collocation == "":
+    n_collocation = int(1000)
+else:
+    n_collocation = int(n_collocation)
+
+if n_boundary == "":
+    n_boundary = int(250)
+else:
+    n_boundary = int(n_boundary)
+
+if lam == "":
+    lam = float(10.0)
+else:
+    lam = float(lam)
 
 #---------------Network------------------------------------
 # This is the the network, with 2 inputs, 2 hidden layers with 32 nuerons each, and 1 output
@@ -61,7 +81,6 @@ net = nn.Sequential(
 
 # Adam optimizer with learning rate of 1e-3
 optimizer = torch.optim.Adam(net.parameters(), lr=1e-3)
-lam = 10.0  # weight on the boundary loss
  
 # --- Training --------------------------------------------------------------
 for epoch in range(epochs+1):
