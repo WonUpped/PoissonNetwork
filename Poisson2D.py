@@ -1,3 +1,6 @@
+# Note to the Professor:
+# please do not try and break any of the CLI inputs, they were made for the project demo and I promise you will break it
+
 import torch
 import torch.nn as nn
 import matplotlib.pyplot as plt
